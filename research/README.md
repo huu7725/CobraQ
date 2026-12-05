@@ -1,5 +1,12 @@
 # CobraQ Research Pipeline
 
+The current source-based synthetic MCQ workflow is documented in
+[SOURCE_MCQ_PROTOCOL.md](SOURCE_MCQ_PROTOCOL.md). It creates year-cloze examples
+directly from textbook passages without manual teacher labels, splits by source
+page/duplicate group, and compares C0-C3 with the same constrained JSON decoder.
+Use `prepare_source_mcq`, `train_lora --allow-unreviewed`, `run_source_mcq`, and
+`report_source_mcq`. The original reviewed-data workflow below remains separate.
+
 This directory contains the reproducible research workflow for the Grade 12
 History Auto-Exam system. The operational demo and the C0-C3 experiments share
 the same corpus and output schema.
@@ -21,12 +28,12 @@ Prerequisites:
 
 - Tesseract 5 with local `vie` and `eng` trained data.
 - Poppler `pdftoppm`.
-- Python dependencies from `backend/requirements.txt`.
+- Python dependencies from `requirements/backend.txt`.
 
 Run:
 
 ```powershell
-python scripts/ingest_history12.py --output-dir data/research/history12_kntt
+python scripts/data/ingest_history12.py --output-dir data/research/history12_kntt
 ```
 
 Outputs:
@@ -137,7 +144,7 @@ train/validation/test by lesson or content cluster, not random question rows.
 Install GPU research dependencies and train:
 
 ```powershell
-pip install -r requirements-research.txt
+pip install -r requirements/research.txt
 python research/train_lora.py --train data/research/aqg_v2/approved/train.jsonl `
   --validation data/research/aqg_v2/approved/validation.jsonl `
   --output artifacts/adapters/history12_lora_v2_1 --qlora `

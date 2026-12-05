@@ -1,166 +1,174 @@
-from ..core.storage import question_path
-from ..core.config import data_path
-from fastapi import APIRouter, Header, Depends, HTTPException
-from pydantic import BaseModel
-import json, random, re
+"""Authenticated, persistent quiz sessions with server-owned assignment metadata."""
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime
+import json
+import random
+import re
+import time
 from typing import Optional
+from uuid import uuid4
 
-from ..core.security import get_current_user_optional, get_current_user
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from ..core.config import data_path
+from ..core.security import get_current_user
+from ..core.storage import question_path
 from ..db.group_store import group_store
 from ..db.group_scores import group_scores
+from ..services.document_store import LOCK, atomic_json
 
 router = APIRouter(prefix="/quiz", tags=["quiz"])
+SESSION_TTL_SECONDS = 24 * 60 * 60
+SUBMISSION_GRACE_SECONDS = 30
 
 
 def user_dir(uid):
-    d = data_path("users") / re.sub(r'[^\w]', '_', uid or "guest")
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    folder = data_path("users") / re.sub(r"[^\w]", "_", uid)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def load_json(path, default):
-    try:
-        if Path(path).exists():
-            with open(path, encoding="utf-8") as f:
-                return json.load(f)
-    except:
-        pass
-    return default
-
-
-def save_json(path, data):
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    return json.loads(Path(path).read_text(encoding="utf-8")) if Path(path).exists() else default
 
 
 def files_index_path(uid): return user_dir(uid) / "files_index.json"
-def history_path(uid):     return user_dir(uid) / "history.json"
+def history_path(uid): return user_dir(uid) / "history.json"
 
 
-SESSIONS: dict = {}
+def session_path(session_id):
+    if not re.fullmatch(r"quiz-[a-f0-9]{32}", session_id):
+        raise HTTPException(404, "Không tìm thấy phiên làm bài")
+    return data_path("quiz_sessions", session_id + ".json")
+
+
+def own_session(session_id, user):
+    row = load_json(session_path(session_id), None)
+    if row is None or row["owner"] != user["sub"]:
+        raise HTTPException(404, "Không tìm thấy phiên làm bài")
+    return row
+
+
+def group_assignment(code, file_id, user):
+    group = group_store.get_group(code)
+    if not group:
+        raise HTTPException(404, "Không tìm thấy nhóm")
+    member = any(m["email"] == user["sub"] for m in group.get("members", []))
+    if not member and group["teacher_email"] != user["sub"] and user.get("role") != "admin":
+        raise HTTPException(403, "Bạn chưa tham gia nhóm này")
+    assignment = next((f for f in group.get("files", []) if f["file_id"] == file_id), None)
+    if assignment is None:
+        raise HTTPException(404, "Đề chưa được giao cho nhóm này")
+    return group, assignment
+
+
+def public_session(row):
+    return {"session_id": row["id"], "total": len(row["questions"]), "file_id": row["file_id"],
+            "group_code": row["group_code"], "num_questions": len(row["questions"]),
+            "time_limit": row["time_limit"], "started_at": row["started_at"],
+            "expires_at": row["expires_at"], "remaining_seconds": max(0, int(row["deadline"] - time.time())),
+            "status": row["status"], "result": row.get("result"),
+            "questions": [{k: v for k, v in q.items() if not k.startswith("_")} for q in row["questions"]]}
 
 
 @router.get("/start")
-def start_quiz(
-    num: int = 10,
-    file_id: str = "",
-    group_code: str = "",
-    x_user_id: str = Header(default="guest"),
-    current_user: Optional[dict] = Depends(get_current_user_optional),
-):
-    uid = (current_user.get("sub") if current_user else None) or x_user_id
-    group_settings = None  # num_questions, time_limit from group assignment
-
+def start_quiz(num: int = Query(10, ge=1, le=200), file_id: str = "", group_code: str = "",
+               current_user: dict = Depends(get_current_user)):
+    uid = current_user["sub"]
+    assignment = None
+    owner = uid
+    if group_code:
+        if not file_id:
+            raise HTTPException(422, "Cần chọn đề được giao")
+        group, assignment = group_assignment(group_code, file_id, current_user)
+        owner = group["teacher_email"]
+        group_code = group["code"]
     if file_id:
-        # If this is a group quiz, find the file from the teacher's directory
-        if group_code:
-            group = group_store.get_group(group_code)
-            if group:
-                for f in group.get("files", []):
-                    if f["file_id"] == file_id:
-                        group_settings = f
-                        break
-                all_qs = load_json(question_path(user_dir(group["teacher_email"]), file_id), [])
-            else:
-                all_qs = load_json(question_path(user_dir(uid), file_id), [])
-        else:
-            all_qs = load_json(question_path(user_dir(uid), file_id), [])
+        questions = load_json(question_path(user_dir(owner), file_id), [])
     else:
-        index = load_json(files_index_path(uid), {})
-        all_qs = []
-        for fid in index:
-            all_qs.extend(load_json(question_path(user_dir(uid), fid), []))
-
-    valid = [q for q in all_qs if len(q.get("choices", [])) >= 2
-             and q.get('answer') in {c.get('label') for c in q.get('choices',[])}
-             and not set(q.get('extraction_issues',[])) & {'missing_choices','duplicate_or_empty_choices','repeated_choice_label','conflicting_answers'}]
+        questions = [q for fid in load_json(files_index_path(uid), {})
+                     for q in load_json(question_path(user_dir(uid), fid), [])]
+    valid = [q for q in questions if len(q.get("choices", [])) >= 2
+             and q.get("answer") in {c.get("label") for c in q.get("choices", [])}
+             and not set(q.get("extraction_issues", [])) & {
+                 "missing_choices", "duplicate_or_empty_choices", "repeated_choice_label", "conflicting_answers"}]
     if not valid:
-        raise HTTPException(status_code=422, detail="Chưa có câu đủ phương án và đáp án để chấm. Mở Xem và sửa để kiểm tra câu hỏi trước.")
-
-    # Use group settings if available, otherwise use request params
-    actual_num = group_settings.get("num_questions", num) if group_settings else num
-    actual_limit = group_settings.get("time_limit", 0) if group_settings else 0
-
-    selected = random.sample(valid, min(actual_num, len(valid)))
-    sid = f"s{random.randint(100000, 999999)}"
+        raise HTTPException(422, "Chưa có câu đủ phương án và đáp án để chấm. Mở Xem và sửa để kiểm tra câu hỏi trước.")
+    count = min(max(1, int(assignment.get("num_questions", num) if assignment else num)), 200, len(valid))
+    # Group assignments with time_limit=0 are untimed; individual practice uses 90 seconds/question.
+    limit = max(0, int(assignment.get("time_limit", 0))) if assignment else count * 90 / 60
+    now = time.time()
+    duration = limit * 60 if limit else SESSION_TTL_SECONDS
     quiz = []
-    for i, q in enumerate(selected):
-        choices = q["choices"].copy()
-        random.shuffle(choices)
-        correct_text = next((c["text"] for c in q["choices"]
-                             if c["label"] == q.get("answer", "")), None)
-        new_correct = next((c["label"] for c in choices
-                            if c["text"] == correct_text), "") if correct_text else ""
-        quiz.append({
-            "id": i, "question": q["question"],
-            "choices": choices, "_correct": new_correct,
-        })
-    SESSIONS[sid] = quiz
-    return {
-        "session_id": sid, "total": len(quiz), "file_id": file_id,
-        "questions": [{"id": q["id"], "question": q["question"],
-                       "choices": q["choices"]} for q in quiz],
-        "time_limit": actual_limit,
-        "num_questions": actual_num,
-    }
+    rng = random.SystemRandom()
+    for i, question in enumerate(rng.sample(valid, count)):
+        choices = [dict(c) for c in question["choices"]]
+        rng.shuffle(choices)
+        quiz.append({"id": i, "question": question["question"], "choices": choices, "_correct": question["answer"]})
+    row = {"id": "quiz-" + uuid4().hex, "owner": uid, "display_name": current_user.get("name", uid),
+           "file_id": file_id, "group_code": group_code, "questions": quiz, "time_limit": limit,
+           "started_at": now, "deadline": now + duration,
+           "expires_at": now + duration + SUBMISSION_GRACE_SECONDS, "status": "in_progress"}
+    with LOCK:
+        atomic_json(session_path(row["id"]), row)
+    return public_session(row)
+
+
+@router.get("/sessions/{session_id}")
+def get_session(session_id: str, current_user: dict = Depends(get_current_user)):
+    row = own_session(session_id, current_user)
+    if row["status"] == "in_progress" and time.time() > row["expires_at"]:
+        raise HTTPException(410, "Phiên làm bài đã hết hạn")
+    return public_session(row)
 
 
 class SubmitBody(BaseModel):
     session_id: str
-    answers: dict
-    time_taken: int = 0
+    answers: dict[str, str]
+    time_taken: int = Field(default=0, ge=0)  # Compatibility only: elapsed time is measured by server.
     file_id: str = ""
     group_code: Optional[str] = None
 
 
 @router.post("/submit")
-def submit_quiz(
-    body: SubmitBody,
-    x_user_id: str = Header(default="guest"),
-    current_user: Optional[dict] = Depends(get_current_user_optional),
-):
-    uid = (current_user.get("sub") if current_user else None) or x_user_id
-    quiz = SESSIONS.get(body.session_id)
-    if not quiz:
-        raise HTTPException(status_code=404, detail="Session không tồn tại")
-
-    details = []
-    for q in quiz:
-        user_ans = body.answers.get(str(q["id"]), "")
-        ok = bool(user_ans and user_ans == q["_correct"])
-        details.append({
-            "id": q["id"], "question": q["question"],
-            "user": user_ans, "correct": q["_correct"],
-            "ok": ok, "choices": q["choices"],
-        })
-    score = sum(1 for d in details if d["ok"])
-    pct = round(score / len(quiz) * 100)
-    history = load_json(history_path(uid), [])
-    history.append({
-        "id": len(history)+1,
-        "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
-        "score": score, "total": len(quiz), "percent": pct,
-        "time_taken": body.time_taken, "file_id": body.file_id or "all",
-        "wrong_questions": [d["question"][:60] for d in details if not d["ok"]][:5],
-    })
-    save_json(history_path(uid), history)
-
-    # Save to group scores if this is a group quiz
-    if body.group_code and body.file_id:
-        group = group_store.get_group(body.group_code)
-        if group and body.file_id in [f["file_id"] for f in group.get("files", [])]:
-            group_scores.save_score(body.group_code, body.file_id, uid,
-                current_user.get("name", uid.split("@")[0]) if current_user else uid,
-                {
-                    "score": score,
-                    "percent": pct,
-                    "time_taken": body.time_taken,
-                    "answers": body.answers,
-                    "total_questions": len(quiz),
-                })
-
-    del SESSIONS[body.session_id]
-    return {"score": score, "total": len(quiz), "percent": pct, "details": details}
+def submit_quiz(body: SubmitBody, current_user: dict = Depends(get_current_user)):
+    with LOCK:
+        row = own_session(body.session_id, current_user)
+        if body.file_id and body.file_id != row["file_id"]:
+            raise HTTPException(409, "Đề không khớp phiên làm bài")
+        if body.group_code and body.group_code != row["group_code"]:
+            raise HTTPException(409, "Nhóm không khớp phiên làm bài")
+        if row["status"] == "submitted":
+            if body.answers != row["submitted_answers"]:
+                raise HTTPException(409, "Phiên đã nộp, không thể thay đáp án")
+            return row["result"]
+        now = time.time()
+        if now > row["expires_at"]:
+            raise HTTPException(410, "Phiên làm bài đã hết hạn")
+        if row["group_code"]:
+            group_assignment(row["group_code"], row["file_id"], current_user)
+        allowed = {str(q["id"]): {c["label"] for c in q["choices"]} for q in row["questions"]}
+        if any(key not in allowed or (answer and answer not in allowed[key]) for key, answer in body.answers.items()):
+            raise HTTPException(422, "Đáp án không thuộc phiên làm bài")
+        details = [{"id": q["id"], "question": q["question"], "choices": q["choices"],
+                    "user": body.answers.get(str(q["id"]), ""), "correct": q["_correct"],
+                    "ok": body.answers.get(str(q["id"]), "") == q["_correct"]} for q in row["questions"]]
+        score = sum(d["ok"] for d in details)
+        result = {"score": score, "total": len(details), "percent": round(score / len(details) * 100), "details": details}
+        elapsed = max(0, int(min(now, row["deadline"]) - row["started_at"]))
+        history = load_json(history_path(row["owner"]), [])
+        if not any(h.get("session_id") == row["id"] for h in history):
+            history.append({"id": len(history) + 1, "session_id": row["id"],
+                            "date": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+                            "score": score, "total": len(details), "percent": result["percent"],
+                            "time_taken": elapsed, "file_id": row["file_id"] or "all", "group_code": row["group_code"],
+                            "wrong_questions": [d["question"][:60] for d in details if not d["ok"]][:5]})
+            atomic_json(history_path(row["owner"]), history)
+        if row["group_code"]:
+            group_scores.save_score(row["group_code"], row["file_id"], row["owner"], row["display_name"],
+                                    {**result, "session_id": row["id"], "time_taken": elapsed,
+                                     "answers": body.answers, "total_questions": len(details)})
+        row.update(status="submitted", submitted_at=now, submitted_answers=body.answers, result=result)
+        atomic_json(session_path(row["id"]), row)
+        return result

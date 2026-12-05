@@ -66,7 +66,7 @@ Cập nhật ngày 11-09-2026.
   prompt v2.1; adapter cuối nằm tại `artifacts/adapters/history12_lora_v2_1`.
   `eval_loss` theo epoch là 0,2547 -> 0,2324 -> 0,2268; peak PyTorch VRAM
   3.278,08 MiB; thời gian thực thi 8.574,68 giây; không có mẫu bị cắt.
-- Tích hợp giao diện mới trực tiếp vào `CobraQ_v3.html`: dashboard và menu thay
+- Tích hợp giao diện mới trực tiếp vào `frontend/index.html`: dashboard và menu thay
   đổi theo học sinh/giáo viên/quản trị viên, đồng thời giữ upload, nhóm, AI Eval,
   audit, thống kê và bản đồ hiện có.
 - Thêm luồng luyện SGK từ 60 câu held-out đã duyệt, tra cứu hybrid, đối chiếu

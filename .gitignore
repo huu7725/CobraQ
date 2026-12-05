@@ -45,8 +45,8 @@ apply_*.py
 !research/apply_ocr_review.py
 server.log
 events.json
-index.html
-data/
+/index.html
+/data/
 
 # Logs
 *.log
@@ -64,39 +64,25 @@ file doc/
 output/
 outputs/
 
-# Data test folder
-data test/
-
-venv2/
-venv/
-__pycache__/
 .venv/
-.sandbox/
-.sandboxes/
-.env
 .env.*
 !.env.example
 !backend/.env.example
-node_modules/
 *.py[cod]
-*.log
-*.tmp
-.pytest_cache/
-backend/data/
-data/
-data test/
-file báo cáo/
-output/
-outputs/
-tmp/
-artifacts/
 models/
-GUI_GIAO_VIEN.zip
 research/sources/*.pdf
 backend/*resp*.json
 backend/test_*.json
 
-!tools/tests/test_*.py
 !research/tests/test_*.py
 !research/verify_adapter_recovered.py
 !tests/test_mission_maps.py
+
+# Organized application files and local documents
+!frontend/index.html
+!tests/__init__.py
+!tests/test_*.py
+/archives/
+/docs/reports/
+/tests/fixtures/documents/*
+!/tests/fixtures/documents/README.md

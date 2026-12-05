@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { Workbook, SpreadsheetFile } from "@oai/artifact-tool";
 
-const root = "C:/Users/TUF/Desktop/CobraQ";
+const root = fileURLToPath(new URL("../", import.meta.url));
 const inputPath = `${root}/research/datasets/retrieval_gold.csv`;
 const outputDir = `${root}/outputs/retrieval_gold_review`;
 const outputPath = `${outputDir}/Retrieval_Gold_Teacher_Review.xlsx`;

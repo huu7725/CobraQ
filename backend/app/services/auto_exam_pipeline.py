@@ -11,10 +11,10 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from ..core.config import get_settings
-from .aqg_prompt import PROMPT_CONTRACT_VERSION, ChatMessage, build_aqg_messages
+from .aqg_prompt import PROMPT_CONTRACT_VERSION, ChatMessage, build_aqg_messages, build_exam_messages
 from .experiment_config import DEFAULT_PATH, ExperimentCondition, load_experiment_config
 from .model_provider import ModelBackendError, create_backend
-from .question_schema import GeneratedQuestion, ModelGenerationEnvelope, QuestionContent
+from .question_schema import GeneratedQuestion, ModelGenerationEnvelope, QuestionContent, strict_json_loads
 from .trust_layer import Chunk, TrustLayer
 from .vector_service import VectorService
 
@@ -100,32 +100,16 @@ class AutoExamPipeline:
     def _prompt(
         self, request: AutoExamRequest, chunks: list[Chunk], use_rag: bool
     ) -> list[ChatMessage]:
-        objective = request.learning_objective.strip()
-        instruction = (
-            f"Sinh đúng {request.num_questions} câu hỏi {request.question_type} cho "
-            f"{request.lesson_id}; độ khó {request.difficulty}/3, Bloom {request.bloom_level}."
-        )
-        if objective:
-            instruction += f" Mục tiêu học tập: {objective}."
-        return build_aqg_messages(
-            question_type=request.question_type,
-            instruction=instruction,
+        return build_exam_messages(
+            lesson_id=request.lesson_id, question_type=request.question_type,
+            difficulty=request.difficulty, bloom_level=request.bloom_level,
+            num_questions=request.num_questions, learning_objective=request.learning_objective,
             context=self._context(chunks) if use_rag else "",
         )
 
     @staticmethod
     def _extract_json(text: str) -> dict[str, Any]:
-        cleaned = text.strip()
-        if cleaned.startswith("```"):
-            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-            cleaned = re.sub(r"\s*```$", "", cleaned)
-        try:
-            return json.loads(cleaned)
-        except json.JSONDecodeError:
-            start, end = cleaned.find("{"), cleaned.rfind("}")
-            if start < 0 or end <= start:
-                raise
-            return json.loads(cleaned[start:end + 1])
+        return strict_json_loads(text)
 
     @staticmethod
     def _claim_text(question: GeneratedQuestion) -> str:
@@ -315,6 +299,7 @@ class AutoExamPipeline:
                         "peak_vram_mb": output.peak_vram_mb,
                         "original_prompt_tokens": output.original_prompt_tokens,
                         "input_truncated": output.input_truncated,
+                        "output_truncated": output.output_truncated,
                     }
                 )
         else:
@@ -335,6 +320,7 @@ class AutoExamPipeline:
                 "input_truncated": input_truncated,
                 "generation_attempts": len(validation_attempts),
                 "raw_output": last_attempt["raw_output"],
+                "output_truncated": output.output_truncated,
                 "validation_attempts": validation_attempts,
                 "retrieved_chunks": self._retrieved_chunk_payload(
                     verification_chunks, exposed_chunks
@@ -390,6 +376,8 @@ class AutoExamPipeline:
             "original_prompt_tokens": original_prompt_tokens,
             "input_truncated": input_truncated,
             "generation_attempts": attempt,
+            "raw_output": output.text,
+            "output_truncated": output.output_truncated,
             "retrieved_chunks": self._retrieved_chunk_payload(
                 verification_chunks, exposed_chunks
             ),

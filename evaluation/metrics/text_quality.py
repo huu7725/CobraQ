@@ -22,7 +22,7 @@ def compute_text_quality(
         from bert_score import score as bert_score
     except ImportError as error:
         raise RuntimeError(
-            "Install requirements-research.txt to compute BLEU, ROUGE and BERTScore"
+            "Install requirements/research.txt to compute BLEU, ROUGE and BERTScore"
         ) from error
 
     bleu = sacrebleu.corpus_bleu(list(predictions), [list(references)]).score

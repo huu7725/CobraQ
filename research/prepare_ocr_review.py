@@ -42,7 +42,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--pdf",
         type=Path,
-        default=Path("file doc/SGK Lịch sử 12 Kết nối tri thức.pdf"),
+        default=Path("research/sources/history12_kntt_2023_sample.pdf"),
     )
     parser.add_argument(
         "--output-dir",

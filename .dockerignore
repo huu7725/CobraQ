@@ -41,11 +41,21 @@ node_modules/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.sandbox/
-.sandboxes/
 output/
 outputs/
 tmp/
 research/sources/*.pdf
 !research/verify_adapter.py
 !research/verify_adapter_recovered.py
+
+# Local archives, source documents and optional model assets
+venv2/
+data/
+models/
+artifacts/
+
+# Local archives, authored documents and development tools
+archives/
+docs/
+tests/
+scripts/

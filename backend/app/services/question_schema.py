@@ -92,3 +92,26 @@ def build_json_schema_instruction() -> str:
     import json
 
     return json.dumps(schema, ensure_ascii=False, indent=2)
+
+
+def strict_json_loads(raw: str):
+    import json
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+    def invalid_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+    return json.loads(raw, object_pairs_hook=unique_keys, parse_constant=invalid_constant)
+
+
+def parse_model_output(raw: str, expected_type: str, count: int = 1) -> ModelGenerationEnvelope:
+    envelope = ModelGenerationEnvelope.model_validate(strict_json_loads(raw))
+    if len(envelope.questions) != count:
+        raise ValueError(f"Model returned {len(envelope.questions)} questions; expected {count}")
+    if any(question.question_type != expected_type for question in envelope.questions):
+        raise ValueError(f"Generated question type differs from request: {expected_type}")
+    return envelope

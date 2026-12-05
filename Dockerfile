@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Cài deps trước để cache
-COPY backend/requirements.txt ./requirements.txt
+COPY requirements/backend.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy source
@@ -21,9 +21,6 @@ COPY backend/ ./backend/
 COPY frontend/ ./frontend/
 COPY research/ ./research/
 COPY evaluation/ ./evaluation/
-COPY CobraQ_v3.html ./CobraQ_v3.html
-COPY cobraq_v4_map_test.html ./cobraq_v4_map_test.html
-COPY favicon.svg ./favicon.svg
 
 # Data dir (persistent nếu dùng HF Spaces paid tier; với free thì ephemeral)
 RUN mkdir -p /app/data/users /app/data/uploads /app/data/chroma_db

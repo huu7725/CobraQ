@@ -43,7 +43,7 @@ api_router.include_router(documents_router)
 api_router.include_router(mission_map_router)
 
 
-# ── Stats endpoint (ghép từ main_updated.py) ──
+# ── Stats endpoint ──
 def user_dir(uid):
     d = USERS_DIR / re.sub(r"[^\w]", "_", uid)
     d.mkdir(parents=True, exist_ok=True)

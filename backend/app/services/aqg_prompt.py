@@ -107,8 +107,29 @@ def json_response(response: object) -> dict[str, Any]:
 
 
 def training_messages(record: Mapping[str, Any]) -> list[ChatMessage]:
+    if record.get("prompt_profile") == "source-mcq-v1":
+        from .source_mcq import messages
+        return messages(str(record["instruction"]), str(record.get("context") or ""))
     return build_aqg_messages(
         question_type=question_type_from_response(record.get("response")),
         instruction=str(record.get("instruction") or ""),
         context=str(record.get("context") or ""),
     )
+
+
+def build_exam_instruction(*, lesson_id: str, question_type: QuestionType, difficulty: int,
+                           bloom_level: str, num_questions: int = 1, learning_objective: str = "") -> str:
+    instruction = (f"Sinh đúng {num_questions} câu hỏi {question_type} cho "
+                   f"{lesson_id}; độ khó {difficulty}/3, Bloom {bloom_level}.")
+    if learning_objective.strip():
+        instruction += f" Mục tiêu học tập: {learning_objective.strip()}."
+    return instruction
+
+
+def build_exam_messages(*, lesson_id: str, question_type: QuestionType, difficulty: int,
+                        bloom_level: str, num_questions: int = 1, learning_objective: str = "",
+                        context: str = "") -> list[ChatMessage]:
+    instruction = build_exam_instruction(lesson_id=lesson_id, question_type=question_type,
+                                         difficulty=difficulty, bloom_level=bloom_level,
+                                         num_questions=num_questions, learning_objective=learning_objective)
+    return build_aqg_messages(question_type=question_type, instruction=instruction, context=context)

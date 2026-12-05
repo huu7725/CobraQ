@@ -1,37 +1,24 @@
 # Giao diện CobraQ
 
-Frontend vẫn chạy HTML/JavaScript thuần, không cần build hoặc npm.
+Backend phục vụ `index.html` tại `/` và `/mission-map`. Frontend là HTML/JavaScript
+thuần, không có bước build npm. Từ thư mục gốc, chạy `start.bat` rồi mở cổng 8000.
 
-- `mission_map.js`, `mission_map.css`: bản đồ nhiệm vụ lớp 12, lọc theo thời gian,
-  chứng cứ và bài giải thích; quy trình kiểm tra/mở nhiệm vụ và chấm giáo viên.
-- `vendor/leaflet`: Leaflet 1.9.4 cục bộ, kèm giấy phép; nền bản đồ tải từ
-  OpenStreetMap. Xem `../MISSION_MAP.md` để biết nguồn và phạm vi bản đầu.
+| Vị trí | Chức năng |
+|---|---|
+| `index.html` | Đăng nhập, điều hướng, tài liệu, quiz và quản trị |
+| `pages/map.html` | Trang bản đồ cũ, được phục vụ tại `/map` |
+| `pages/evaluation.html` | Dashboard chỉ số đánh giá độc lập |
+| `js/documents.js` | Tải Word/PDF, theo dõi OCR và đối chiếu nguồn |
+| `js/mission_map.js` | Bản đồ nhiệm vụ và quy trình giáo viên nhận xét |
+| `js/research.js` | Tra cứu SGK, luyện tập và duyệt học liệu |
+| `styles/ui.css` | Giao diện chung và bố cục desktop/mobile |
+| `styles/mission_map.css` | Kiểu hiển thị bản đồ nhiệm vụ |
+| `assets/favicon.svg` | Biểu tượng ứng dụng |
+| `vendor/leaflet` | Thư viện bản đồ cục bộ và giấy phép |
 
-- `../CobraQ_v3.html`: màn hình đăng nhập, điều hướng, trang chủ theo vai trò,
-  tài liệu, bài làm, kết quả và quản trị.
-- `ui.css`: kiểu chữ, màu, các thành phần chung và bố cục desktop/mobile.
-  Được nạp sau CSS cũ để áp dụng bộ giao diện thống nhất cho cả các màn hình quản lý.
-- `research.js`: tra cứu SGK, luyện câu đã duyệt và duyệt nguồn/câu hỏi/gold.
-- `documents.js`: đưa Word/PDF vào hàng đợi nền, theo dõi từng trang OCR, hiển thị
-  văn bản/chunks/cảnh báo, mở trang PDF gốc và tải lại tệp nguồn. Hiện dùng trên
-  môi trường chính cổng 8000; xem `../DOCUMENT_EXTRACTION.md`.
+Các tệp tĩnh được truy cập dưới `/assets`; JavaScript nghiên cứu giữ alias
+`/research-ui.js`. API không phụ thuộc tên tệp HTML trên đĩa.
 
-Các tệp trong thư mục này được backend phục vụ qua `/assets`. Giao diện nghiên cứu
-tiếp tục được nạp qua `/research-ui.js`. Chạy `start_sandbox.bat` và mở cổng 8010
-để thử bằng dữ liệu sandbox.
-
-Giao diện dùng font Be Vietnam Pro, fallback Segoe UI/sans-serif khi không tải được
-font mạng. Màu chính xanh trầm, nền sáng; không dùng emoji hoặc hình raster để trang
-trí. SVG chỉ dùng cho menu, hướng đi và tải tài liệu. Ưu tiên tên thao tác rõ ràng.
-
-Mobile dưới 860 px dùng menu mở gọn và bốn mục điều hướng nhanh, thay cho hàng menu
-dài phải cuộn ngang. Nguồn SGK nằm cạnh câu hỏi trên desktop và chuyển xuống dưới
-trên điện thoại. Có focus bàn phím, nhãn trường nhập, nút hiện/ẩn mật khẩu, thông báo
-trạng thái, hỗ trợ giảm chuyển động và giữ focus trong hộp thoại.
-
-Ảnh kiểm tra nằm trong `../output/qa/ui-dashboard-desktop.jpg`,
-`../output/qa/ui-dashboard-mobile.jpg` và `../output/qa/ui-login-desktop.jpg`.
-Các luồng trình duyệt đã kiểm tra: đăng nhập cả ba vai trò, đổi tài khoản về trang
-chủ đúng vai trò, chọn và hoàn thành bài 5 câu, xem kết quả, tải danh sách tài liệu,
-mở menu mobile, mở trang SGK, lưu bản nháp trong sandbox, và trạng thái thiếu nhãn
-đánh giá. Không sử dụng thao tác duyệt dữ liệu thật trong quá trình QA giao diện.
+Hướng dẫn: [bản đồ nhiệm vụ](../docs/features/mission-map.md),
+[trích xuất tài liệu](../docs/features/document-extraction.md).
+Ảnh QA nằm trong `outputs/qa` tính từ thư mục gốc dự án.

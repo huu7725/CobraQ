@@ -1,7 +1,7 @@
 # Công cụ nghiên cứu Lịch sử 12
 
 Chạy từ thư mục CobraQ bằng Python trong `.venv`. Luồng nghiên cứu tách riêng
-ngân hàng đề do người dùng tải lên. Xem `../CURRENT_STATUS.md` để biết tài nguyên
+ngân hàng đề do người dùng tải lên. Xem `../docs/status/current-status.md` để biết tài nguyên
 thực sự còn thiếu; các script không tự tạo nhãn giáo viên hoặc kết quả thực nghiệm.
 
 ## Giao diện và API
@@ -36,7 +36,7 @@ Không có cơ chế tự tải hoặc thay thế bằng embedding giả.
 
 ## Kiểm chứng adapter
 
-Thư viện suy luận tùy chọn: `pip install -r research/requirements.txt`. Các gói
+Thư viện suy luận tùy chọn: `pip install -r requirements/inference.txt`. Các gói
 CUDA cần tương thích với phần cứng thực tế. Không cần cài các gói này chỉ để duyệt
 dữ liệu và luyện câu đã duyệt.
 

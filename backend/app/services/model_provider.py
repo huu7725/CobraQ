@@ -17,6 +17,30 @@ class ModelBackendError(RuntimeError):
     pass
 
 
+def constrained_json_parser(schema):
+    from lmformatenforcer import JsonSchemaParser, CharacterLevelParserConfig
+    # LMFE's default free-text alphabet is ASCII. Include Vietnamese and source punctuation.
+    alphabet = (CharacterLevelParserConfig().alphabet
+                + "".join(chr(code) for code in range(0xA0, 0x250))
+                + "".join(chr(code) for code in range(0x300, 0x370))
+                + "".join(chr(code) for code in range(0x1E00, 0x1F00))
+                + "".join(chr(code) for code in range(0x2000, 0x2070)))
+    return JsonSchemaParser(schema, config=CharacterLevelParserConfig(
+        alphabet="".join(sorted(set(alphabet))),
+        max_consecutive_whitespaces=2, force_json_field_order=True))
+
+
+def constrained_prefix_allowed_tokens(tokenizer, schema):
+    from lmformatenforcer.integrations.transformers import build_transformers_prefix_allowed_tokens_fn
+    parser = constrained_json_parser(schema)
+    config = parser.config
+    callback = build_transformers_prefix_allowed_tokens_fn(tokenizer, parser)
+    # LMFE 0.11.3 overwrites config with single-token initials. Llama byte-fallback
+    # Vietnamese characters are absent from that alphabet, so valid strings stop early.
+    parser.config = config
+    return callback
+
+
 @dataclass(slots=True)
 class GenerationOutput:
     text: str
@@ -28,6 +52,7 @@ class GenerationOutput:
     peak_vram_mb: float = 0.0
     original_prompt_tokens: int = 0
     input_truncated: bool = False
+    output_truncated: bool = False
 
 
 class TextGenerationBackend(Protocol):
@@ -72,10 +97,11 @@ class OpenAICompatibleBackend:
 class LocalTransformersBackend:
     """Lazy local SLM backend with optional PEFT adapter."""
 
-    def __init__(self, model_id: str, adapter_path: str = "", seed: int = 42):
+    def __init__(self, model_id: str, adapter_path: str = "", seed: int = 42, load_in_4bit: bool = True):
         self.model_id = model_id
         self.adapter_path = adapter_path
         self.seed = seed
+        self.load_in_4bit = load_in_4bit
         self._tokenizer = None
         self._model = None
         self._torch = None
@@ -90,18 +116,18 @@ class LocalTransformersBackend:
             from transformers import AutoModelForCausalLM, AutoTokenizer
         except ImportError as error:
             raise ModelBackendError(
-                "Local SLM dependencies are missing. Install requirements-research.txt."
+                "Local SLM dependencies are missing. Install requirements/research.txt."
             ) from error
         self._torch = torch
         torch.manual_seed(self.seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(self.seed)
         tokenizer_source = self.adapter_path or self.model_id
-        self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, use_fast=True)
+        self._tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, use_fast=True, local_files_only=True)
         if self._tokenizer.pad_token_id is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
-        model_kwargs = {"torch_dtype": torch.float32}
-        if torch.cuda.is_available():
+        model_kwargs = {"torch_dtype": torch.float32, "local_files_only": True}
+        if torch.cuda.is_available() and self.load_in_4bit:
             try:
                 from transformers import BitsAndBytesConfig
             except ImportError as error:
@@ -115,7 +141,8 @@ class LocalTransformersBackend:
                     bnb_4bit_compute_dtype=compute_dtype,
                 ),
                 "torch_dtype": compute_dtype,
-                "device_map": "auto",
+                "device_map": {"": 0},
+                "local_files_only": True,
             }
         self._model = AutoModelForCausalLM.from_pretrained(self.model_id, **model_kwargs)
         if self.adapter_path:
@@ -124,10 +151,11 @@ class LocalTransformersBackend:
                 from peft import PeftModel
             except ImportError as error:
                 raise ModelBackendError("Install peft to load the LoRA adapter") from error
-            self._model = PeftModel.from_pretrained(self._model, str(adapter))
+            self._model = PeftModel.from_pretrained(self._model, str(adapter), local_files_only=True)
         self._model.eval()
 
-    def generate(self, messages: list[ChatMessage], *, max_new_tokens: int, temperature: float, top_p: float) -> GenerationOutput:
+    def generate(self, messages: list[ChatMessage], *, max_new_tokens: int, temperature: float, top_p: float,
+                 json_schema: dict | None = None) -> GenerationOutput:
         self._load()
         torch = self._torch
         tokenizer = self._tokenizer
@@ -145,14 +173,10 @@ class LocalTransformersBackend:
         original_prompt_tokens = int(inputs["input_ids"].shape[1])
         input_truncated = original_prompt_tokens > max_input_length
         if input_truncated:
-            prefix_length = max_input_length // 2
-            suffix_length = max_input_length - prefix_length
-            for key, value in inputs.items():
-                if value.ndim == 2 and value.shape[1] == original_prompt_tokens:
-                    inputs[key] = torch.cat(
-                        (value[:, :prefix_length], value[:, -suffix_length:]),
-                        dim=1,
-                    )
+            raise ModelBackendError(f"Prompt has {original_prompt_tokens} tokens, budget is {max_input_length}; no silent truncation")
+        torch.manual_seed(self.seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(self.seed)
         device = next(model.parameters()).device
         inputs = {key: value.to(device) for key, value in inputs.items()}
         do_sample = temperature > 0
@@ -164,6 +188,12 @@ class LocalTransformersBackend:
         }
         if do_sample:
             generation_kwargs.update(temperature=temperature, top_p=top_p)
+        if json_schema is not None:
+            try:
+                import lmformatenforcer
+            except ImportError as error:
+                raise ModelBackendError("Install lm-format-enforcer for constrained JSON generation") from error
+            generation_kwargs["prefix_allowed_tokens_fn"] = constrained_prefix_allowed_tokens(tokenizer, json_schema)
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
         with torch.inference_mode():
@@ -186,6 +216,10 @@ class LocalTransformersBackend:
             ),
             original_prompt_tokens=original_prompt_tokens,
             input_truncated=input_truncated,
+            output_truncated=(len(generated) >= max_new_tokens and
+                              int(generated[-1]) not in ([model.generation_config.eos_token_id]
+                              if isinstance(model.generation_config.eos_token_id, int)
+                              else (model.generation_config.eos_token_id or []))),
         )
 
     def close(self):

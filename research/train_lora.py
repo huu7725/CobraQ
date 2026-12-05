@@ -64,6 +64,7 @@ def parse_args():
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--qlora", action="store_true")
     parser.add_argument("--allow-cpu", action="store_true")
+    parser.add_argument("--allow-unreviewed", action="store_true", help="Exploratory training; preserve original review labels")
     parser.add_argument(
         "--audit-only",
         action="store_true",
@@ -176,7 +177,7 @@ def validate_compact_payload(payload: object, location: str = "response") -> Non
             raise ValueError(f"{location}: {field} must be non-empty text")
 
 
-def load_jsonl(path: Path) -> list[dict]:
+def load_jsonl(path: Path, *, allow_unreviewed: bool = False) -> list[dict]:
     records = []
     with path.open(encoding="utf-8") as stream:
         for line_number, line in enumerate(stream, start=1):
@@ -186,12 +187,14 @@ def load_jsonl(path: Path) -> list[dict]:
             missing = {"instruction", "response"} - record.keys()
             if missing:
                 raise ValueError(f"{path}:{line_number} missing fields: {sorted(missing)}")
-            if record.get("review_status") != "teacher_approved":
+            if record.get("review_status") != "teacher_approved" and not allow_unreviewed:
                 raise ValueError(
                     f"{path}:{line_number} is not teacher_approved; unreviewed AQG data must not be trained"
                 )
             if str(record.get("schema_version", "")).startswith("2."):
                 validate_compact_payload(record["response"], f"{path}:{line_number}:response")
+            if record.get("review_status") == "rejected":
+                raise ValueError(f"{path}:{line_number}: rejected data cannot be used")
             records.append(record)
     if not records:
         raise ValueError(f"No training records found in {path}")
@@ -220,7 +223,7 @@ def main() -> int:
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     except ImportError as error:
         raise SystemExit(
-            "Missing research dependencies. Install requirements-research.txt first. "
+            "Missing research dependencies. Install requirements/research.txt first. "
             f"Original error: {error}"
         )
 
@@ -246,8 +249,12 @@ def main() -> int:
     if not args.audit_only and args.qlora and not torch.cuda.is_available():
         raise SystemExit("QLoRA requires a CUDA-capable GPU in this training script")
 
-    train_records = load_jsonl(args.train)
-    validation_records = load_jsonl(args.validation) if args.validation else []
+    train_records = load_jsonl(args.train, allow_unreviewed=args.allow_unreviewed)
+    validation_records = load_jsonl(args.validation, allow_unreviewed=args.allow_unreviewed) if args.validation else []
+    prompt_profiles = sorted({r.get("prompt_profile", "aqg-v2.1") for r in train_records + validation_records})
+    data_policy = ("synthetic_unreviewed" if all(r.get("data_policy") == "synthetic_unreviewed"
+                   for r in train_records + validation_records) else
+                   "unreviewed_exploratory" if args.allow_unreviewed else "reviewed_only")
     tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=True)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
@@ -289,6 +296,10 @@ def main() -> int:
                 "contract_version": PROMPT_CONTRACT_VERSION,
                 "chat_template": tokenizer.chat_template,
                 "prompts": prompt_examples,
+                "prompt_profiles": prompt_profiles,
+                "profile_templates": [training_messages({"prompt_profile": "source-mcq-v1",
+                    "instruction": "__REQUEST__", "context": "__CONTEXT__"})]
+                    if "source-mcq-v1" in prompt_profiles else [],
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -344,6 +355,8 @@ def main() -> int:
     token_audit = {
         "schema_version": "1.0",
         "prompt_contract_version": PROMPT_CONTRACT_VERSION,
+        "data_policy": data_policy,
+        "prompt_profiles": prompt_profiles,
         "base_model": model_id,
         "train_file": str(args.train.resolve()),
         "validation_file": str(args.validation.resolve()) if args.validation else None,
@@ -465,6 +478,8 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     checkpoint_dir = args.output / "checkpoints"
     run_config = {
+        "data_policy": data_policy,
+        "prompt_profiles": prompt_profiles,
         "base_model": model_id,
         "train_file_sha256": file_sha256(args.train),
         "validation_file_sha256": file_sha256(args.validation) if args.validation else None,
@@ -538,6 +553,8 @@ def main() -> int:
         seed=seed,
         data_seed=seed,
         remove_unused_columns=False,
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
     )
     trainer = Trainer(
         model=model,
@@ -560,6 +577,8 @@ def main() -> int:
         except importlib.metadata.PackageNotFoundError:
             packages[package] = "not-installed"
     manifest = {
+        "data_policy": data_policy,
+        "prompt_profiles": prompt_profiles,
         "base_model": model_id,
         "train_file": str(args.train.resolve()),
         "validation_file": str(args.validation.resolve()) if args.validation else None,

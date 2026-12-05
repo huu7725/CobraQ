@@ -20,8 +20,7 @@ class Settings(BaseSettings):
 
     app_name: str = "CobraQ"
     debug: bool = False
-    profile: Literal["local", "sandbox"] = Field(default="local", validation_alias="COBRAQ_PROFILE")
-    sandbox_root: Path | None = Field(default=None, validation_alias="COBRAQ_SANDBOX_ROOT")
+    profile: Literal["local"] = Field(default="local", validation_alias="COBRAQ_PROFILE")
     research_dir: Path = Field(default=PROJECT_ROOT / "research", validation_alias="COBRAQ_RESEARCH_ROOT")
     external_ai_enabled: bool = Field(default=True, validation_alias="COBRAQ_EXTERNAL_AI_ENABLED")
     vector_enabled: bool = Field(default=True, validation_alias="COBRAQ_VECTOR_ENABLED")
@@ -59,21 +58,6 @@ class Settings(BaseSettings):
     def resolve_paths(self):
         self.data_dir = self.data_dir.expanduser().resolve() if self.data_dir.is_absolute() else (BACKEND_ROOT / self.data_dir).resolve()
         self.research_dir = self.research_dir.expanduser().resolve() if self.research_dir.is_absolute() else (PROJECT_ROOT / self.research_dir).resolve()
-        if self.profile == "sandbox":
-            if self.sandbox_root is None or not self.sandbox_root.is_absolute():
-                raise ValueError("Sandbox requires an absolute COBRAQ_SANDBOX_ROOT")
-            self.sandbox_root = self.sandbox_root.resolve()
-            for path in (self.data_dir, self.research_dir):
-                if path == self.sandbox_root or not path.is_relative_to(self.sandbox_root):
-                    raise ValueError("Sandbox data and research paths must stay inside its root")
-                if any(path.is_relative_to(protected) for protected in
-                       (BACKEND_ROOT / "data", PROJECT_ROOT / "data", PROJECT_ROOT / "research")):
-                    raise ValueError("Sandbox cannot use the working dataset")
-            self.external_ai_enabled = False
-            self.vector_enabled = False
-            self.anthropic_api_key = ""
-            self.grok_api_key = ""
-            self.ai_api_key = ""
         return self
 
     @property

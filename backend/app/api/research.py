@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import Response
 from pydantic import Field
 
@@ -100,6 +100,46 @@ def review(kind: Literal["chunks", "questions", "gold"], row_id: str, body: Revi
         raise HTTPException(404, "Không có mục cần duyệt")
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+async def _review_uploads(files: list[UploadFile]):
+    if not 1 <= len(files) <= 20:
+        raise HTTPException(422, "Chọn từ 1 đến 20 phiếu PDF")
+    result=[]
+    total=0
+    for file in files:
+        if not (file.filename or "").lower().endswith(".pdf"):
+            raise HTTPException(422, "Chỉ nhận phiếu PDF có ô điền")
+        content=await file.read(16 * 1024 * 1024 + 1)
+        total+=len(content)
+        if len(content)>16 * 1024 * 1024 or total>64 * 1024 * 1024:
+            raise HTTPException(413, "Mỗi phiếu tối đa 16 MB, tổng tối đa 64 MB")
+        result.append((file.filename,content))
+    return result
+
+
+@router.post("/review-files/preview")
+async def preview_review_files(files: list[UploadFile] = File(...), user: dict = Depends(teacher),
+                               store: CorpusStore = Depends(get_store)):
+    from ..research.review_files import process_forms
+    from starlette.concurrency import run_in_threadpool
+    uploads=await _review_uploads(files)
+    try:
+        return await run_in_threadpool(process_forms,store,uploads,user["sub"])
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+@router.post("/review-files/import")
+async def import_review_files(files: list[UploadFile] = File(...), preview_hash: str = Form(...),
+                              user: dict = Depends(teacher), store: CorpusStore = Depends(get_store)):
+    from ..research.review_files import process_forms
+    from starlette.concurrency import run_in_threadpool
+    uploads=await _review_uploads(files)
+    try:
+        return await run_in_threadpool(process_forms,store,uploads,user["sub"],expected_preview_hash=preview_hash)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
 
 
 @router.get("/practice")

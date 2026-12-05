@@ -32,7 +32,7 @@ if not exist ".venv\Scripts\python.exe" exit /b 1
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 if errorlevel 1 exit /b 1
 set "COBRAQ_REQUIREMENTS=requirements.txt"
-if exist "requirements-lock.txt" set "COBRAQ_REQUIREMENTS=requirements-lock.txt"
+if exist "requirements\windows-lock.txt" set "COBRAQ_REQUIREMENTS=requirements\windows-lock.txt"
 ".venv\Scripts\python.exe" -m pip install -r "%COBRAQ_REQUIREMENTS%"
 if errorlevel 1 exit /b 1
 ".venv\Scripts\python.exe" -m pip check

@@ -1,2 +1,2 @@
 # Install the complete application from the repository root.
--r backend/requirements.txt
+-r requirements/backend.txt
